@@ -1,0 +1,64 @@
+version: '3.8'
+
+services:
+  # SQL Server Database
+  db:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    container_name: attendance-db
+    environment:
+      - ACCEPT_EULA=Y
+      - SA_PASSWORD=YourStrong@Passw0rd
+      - MSSQL_PID=Express
+    ports:
+      - "1433:1433"
+    volumes:
+      - sqlserver_data:/var/opt/mssql
+      - ./database:/docker-entrypoint-initdb.d
+    healthcheck:
+      test: /opt/mssql-tools/bin/sqlcmd -S localhost -U sa -P "YourStrong@Passw0rd" -Q "SELECT 1" || exit 1
+      interval: 10s
+      timeout: 3s
+      retries: 10
+      start_period: 10s
+    networks:
+      - attendance-network
+
+  # Attendance API
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: attendance-api
+    environment:
+      - ASPNETCORE_ENVIRONMENT=Development
+      - ConnectionStrings__DefaultConnection=Server=db;Database=AttendanceSystem;User Id=sa;Password=YourStrong@Passw0rd;TrustServerCertificate=True
+      - Jwt__SecretKey=DockerSuperSecretKeyThatIsAtLeast32CharactersLong!
+    ports:
+      - "5000:8080"
+    depends_on:
+      db:
+        condition: service_healthy
+    networks:
+      - attendance-network
+    restart: unless-stopped
+
+  # Optional: SQL Server Tools for management
+  sqltools:
+    image: mcr.microsoft.com/mssql-tools
+    container_name: attendance-sqltools
+    depends_on:
+      - db
+    command: /bin/bash -c "sleep 30 && /opt/mssql-tools/bin/sqlcmd -S db -U sa -P 'YourStrong@Passw0rd' -d master -i /scripts/01-Schema.sql -i /scripts/02-SeedData.sql"
+    volumes:
+      - ./database:/scripts
+    networks:
+      - attendance-network
+    profiles:
+      - tools
+
+volumes:
+  sqlserver_data:
+
+networks:
+  attendance-network:
+    driver: bridge
